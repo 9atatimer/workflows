@@ -208,15 +208,22 @@ def modules_of(sources: Mapping[str, bytes]) -> dict[str, str]:
 
 def _runs(packages: list[_Package]) -> list[list[_Package]]:
     """The packages split into as few grimp runs as possible, no run holding
-    two packages of one name, so imports cross roots and same names stay apart."""
-    runs: list[list[_Package]] = []
+    two packages of one name, so imports cross roots and same names stay apart.
+    A root's packages go into one run together: a root is one sys.path entry,
+    so its packages import each other, and grimp resolves only the names in
+    its own run (Issue#903). One root never holds two packages of one name."""
+    roots: dict[str, list[_Package]] = {}
     for package in sorted(packages, key=lambda p: (p.root, p.name)):
+        roots.setdefault(package.root, []).append(package)
+    runs: list[list[_Package]] = []
+    for group in roots.values():
+        names = {package.name for package in group}
         for run in runs:
-            if all(other.name != package.name for other in run):
-                run.append(package)
+            if names.isdisjoint(other.name for other in run):
+                run.extend(group)
                 break
         else:
-            runs.append([package])
+            runs.append(list(group))
     return runs
 
 
