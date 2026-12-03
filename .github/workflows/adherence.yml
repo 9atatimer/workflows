@@ -1,8 +1,8 @@
 # adherence.yml -- reusable workflow: the architectural adherence gate.
 # Judges a change's head against its base with the adherence engine
 # (`bin/adhere --stage ci judge`), writes the verdict, findings, notices and
-# coverage to the job summary, and keeps the findings as a SARIF run
-# artifact.
+# coverage to the job summary, shows an inconclusive verdict's reasons as
+# warnings on the run, and keeps the findings as a SARIF run artifact.
 # Design: DESIGN.ARCH-ADHERENCE.md; architecture:
 # ARCHITECTURE.ARCH-ADHERENCE.md (Where it runs, Persistence, Security
 # mitigations, Operability) -- both in docs/design/ of the private source
@@ -450,6 +450,7 @@ jobs:
         run: |
           set -uo pipefail
           sarif="$RUNNER_TEMP/adherence/adherence.sarif"
+          annotations="$RUNNER_TEMP/adherence/annotations"
           mkdir -p "$(dirname "$sarif")"
           left=$(( TIMEOUT_MINUTES * 60 - ($(date +%s) - STARTED) - MARGIN_SECONDS ))
           if [ "$left" -lt 0 ]; then left=0; fi
@@ -462,6 +463,7 @@ jobs:
             --head "$HEAD" \
             --time-left "$left" \
             --write sarif "$sarif" \
+            --write annotations "$annotations" \
             --write summary "$GITHUB_STEP_SUMMARY" || status=$?
           echo "::$token::"
           echo "status=$status" >> "$GITHUB_OUTPUT"
@@ -475,11 +477,19 @@ jobs:
           path: ${{ runner.temp }}/adherence/adherence.sarif
           retention-days: 7
 
+      # An inconclusive verdict passes, so its reasons are printed here as
+      # warnings, which show on the pull request (tds-utils Issue#884). The
+      # judge step ran with workflow commands off; the engine wrote each
+      # line as one `::warning` command, author text stripped of control
+      # characters and its percent signs escaped, so no line can start a
+      # command of its own.
       - name: Verdict
         if: always()
         env:
           STATUS: ${{ steps.judge.outputs.status }}
         run: |
+          annotations="$RUNNER_TEMP/adherence/annotations"
+          if [ -s "$annotations" ]; then cat "$annotations"; fi
           if [ -z "$STATUS" ]; then
             echo "adherence: the judgement did not run" >&2
             exit 1

@@ -27,6 +27,7 @@ from adherence.application.judge import judge_change
 from adherence.application.load import check_declarations, load_declaration
 from adherence.application.measure import measure
 from adherence.application.record import record_report
+from adherence.cli.presenters.annotations import report_annotations
 from adherence.cli.presenters.json_report import report_json
 from adherence.cli.presenters.plain import without_controls
 from adherence.cli.presenters.sarif import report_sarif
@@ -58,8 +59,10 @@ FAILING: Mapping[Stage, frozenset[Verdict]] = {
     Stage.CLOUD: frozenset({Verdict.LOWERED, Verdict.NOT_RUN}),
 }
 # The output formats: terminal lines (the default), the machine form,
-# SARIF 2.1.0, and the PR job summary's markdown.
+# SARIF 2.1.0, the PR job summary's markdown, and an inconclusive verdict's
+# reasons as workflow warnings (tds-utils Issue#884).
 FORMATS = {
+    "annotations": report_annotations,
     "terminal": report_text,
     "json": report_json,
     "sarif": report_sarif,
@@ -71,7 +74,8 @@ FORMAT_OPTION = click.option(
     type=click.Choice(sorted(FORMATS)),
     default=None,
     help="How the report is printed: terminal lines (the default), JSON, "
-    "SARIF 2.1.0, or the PR job summary in markdown.",
+    "SARIF 2.1.0, the PR job summary in markdown, or an inconclusive "
+    "verdict's reasons as workflow warnings.",
 )
 JSON_OPTION = click.option(
     "--json", "as_json", is_flag=True, help="Print the report as JSON (--format json)."
@@ -83,7 +87,7 @@ WRITE_OPTION = click.option(
     multiple=True,
     metavar="FORMAT PATH",
     help="Also write the report in FORMAT to PATH; repeatable (the workflow's "
-    "SARIF file and job summary).",
+    "SARIF file, job summary and warnings).",
 )
 
 # --- Presenters --------------------------------------------------------------

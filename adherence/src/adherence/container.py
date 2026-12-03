@@ -808,7 +808,7 @@ def build(
     return Container(
         stage=stage,
         repository=bound,
-        reviews=reviews if reviews is not None else _reviews(stage, os.environ),
+        reviews=reviews if reviews is not None else _reviews(stage, env),
         analyzers=analyzers,
         judge=judge if judge is not None else _judge_for(stage, env),
         complexity=(
