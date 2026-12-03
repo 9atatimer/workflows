@@ -170,7 +170,11 @@ def standing_approvals(reviews: Sequence[object]) -> tuple[Approval, ...]:
 
 class GitHubReviews:
     """ReviewPort over the REST API of one repository, with the job's token,
-    for landings on one branch (the judged base's).
+    for landings on one branch (the judged base's): the pull request's base
+    branch when the run is a pull request's, else the repository's default
+    branch, which the API names. Never the pushed branch: a push to
+    `tedium/merge` judges a base on the default branch, and no landing pull
+    request was merged into `tedium/merge` (tds-utils#902).
 
     `opener` is urllib's; a test passes one that serves recorded responses.
     `clock` is read only to compare it to the Deadline.
@@ -189,7 +193,7 @@ class GitHubReviews:
     ) -> None:
         self._repository = repository
         self._token = token
-        self._branch = branch
+        self._branch = branch or None
         self._api = api.rstrip("/")
         self._opener = opener or urllib.request.build_opener()
         self._per_page = per_page
@@ -203,11 +207,6 @@ class GitHubReviews:
             return "no GITHUB_REPOSITORY (owner/name) to read the reviews of"
         if ".." in self._repository:
             return f"{self._repository} is not a repository name"
-        if not self._branch:
-            return (
-                "no branch (GITHUB_BASE_REF or GITHUB_REF_NAME) to find the "
-                "landing pull requests on"
-            )
         if not is_object_id(commit):
             return f"{commit!r} is not a commit's object id"
         return None
@@ -222,8 +221,9 @@ class GitHubReviews:
 
     def _fetch(self, path: str, media: str, deadline: Deadline | None) -> bytes:
         """The body of one GET under the repository, in the media type."""
+        under = f"/{path}" if path else ""
         request = urllib.request.Request(
-            f"{self._api}/repos/{self._repository}/{path}",
+            f"{self._api}/repos/{self._repository}{under}",
             headers={
                 "Accept": media,
                 "Authorization": f"Bearer {self._token}",
@@ -276,13 +276,25 @@ class GitHubReviews:
                 return found
         raise _Failed(f"{path} has more than {MAX_PAGES} pages of {what}")
 
+    def _landing_branch(self, deadline: Deadline | None) -> str:
+        """The branch landings are looked up on: the one given, else the
+        repository's default branch, read once."""
+        if self._branch is None:
+            branch = _mapping(self._get("", deadline), "the repository").get(
+                "default_branch"
+            )
+            if not isinstance(branch, str) or not branch:
+                raise _Failed("the repository names no default branch")
+            self._branch = branch
+        return self._branch
+
     def _landing(
         self, commit: str, deadline: Deadline | None, path: str
     ) -> Landing | NoLandingPR:
         pulls = self._pages(
             f"commits/{commit}/pulls", "the pull requests of a commit", deadline
         )
-        pull = landing_pull(commit, pulls, cast(str, self._branch))
+        pull = landing_pull(commit, pulls, self._landing_branch(deadline))
         if pull is None:
             return NoLandingPR(commit)
         number = pull.get("number")

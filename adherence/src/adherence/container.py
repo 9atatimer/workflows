@@ -660,8 +660,11 @@ def _reviews(stage: Stage, environ: Mapping[str, str]) -> ReviewPort:
     return GitHubReviews(
         repository=environ.get("GITHUB_REPOSITORY"),
         token=environ.get("GITHUB_TOKEN"),
-        # A pull request's run judges its base branch; a push's, the branch.
-        branch=environ.get("GITHUB_BASE_REF") or environ.get("GITHUB_REF_NAME"),
+        # A pull request's run judges its base branch; any other run, the
+        # repository's default branch, which the adapter reads from the API.
+        # Never GITHUB_REF_NAME: a push to tedium/merge names a branch no
+        # landing pull request was merged into (tds-utils#902).
+        branch=environ.get("GITHUB_BASE_REF") or None,
         api=environ.get("GITHUB_API_URL", API),
     )
 
