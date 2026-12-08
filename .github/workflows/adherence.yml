@@ -102,10 +102,13 @@
 # Hosted here because a public repository's reusable workflow can be called
 # from both owners (the review-settled.yml and ocr-review.yml precedent).
 # The engine is fetched from `tools_repository` (default: this repository)
-# at `tools_ref`: a reusable workflow cannot learn the commit it was called
-# at, so the caller passes that commit again, and pins `uses:` and
-# `tools_ref` together (the same SHA; tds-utils Issue#453 names the cost of
-# two pins).
+# at `tools_ref`: a reusable workflow cannot learn the ref it was called
+# at, so the caller passes it again. Callers name `main` in both
+# (`uses: ...@main`, `tools_ref: main`): this repository's `main` moves only
+# when tds-utils publishes a release, so they run the latest released
+# engine with no pin to bump (owner's ruling, 2026-12-03; tds-utils
+# Issue#935). A caller may still name one commit in both, to hold an
+# engine back.
 #
 # Caller shape (the source repository calls it from its own `adherence-judge`
 # job with `uses: ./.github/workflows/adherence.yml` and
@@ -117,12 +120,12 @@
 #       types: [opened, synchronize, reopened, ready_for_review]
 #   jobs:
 #     adherence:
-#       uses: 9atatimer/workflows/.github/workflows/adherence.yml@<sha>
+#       uses: 9atatimer/workflows/.github/workflows/adherence.yml@main
 #       permissions:
 #         contents: read
 #         pull-requests: read
 #       with:
-#         tools_ref: <the same sha>
+#         tools_ref: main
 #       secrets:
 #         ADHERENCE_OP_SA_TOKEN: ${{ secrets.ADHERENCE_OP_SA_TOKEN }}
 #
@@ -162,7 +165,7 @@ on:
         required: false
         default: 9atatimer/workflows
       tools_ref:
-        description: The commit of tools_repository to run the engine from; the same SHA the caller pins this workflow at.
+        description: The ref of tools_repository to run the engine from, the same one `uses:` names -- `main` for the latest release, or one commit.
         type: string
         required: true
       base:
