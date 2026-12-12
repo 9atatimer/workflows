@@ -13,7 +13,7 @@ from __future__ import annotations
 import enum
 import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from adherence.domain.model import Layer, Unit
 from adherence.domain.qualities import Check, CheckKind
@@ -47,7 +47,8 @@ class Finding:
     (the vendor, the cycle, the port, the seam); `reached` is the layer a
     layer finding reached, when it reached one; `exempt` is the reason of
     the exemption that silences it, when one does. A judged finding carries
-    the confidence its threshold policy read; a rule finding carries none."""
+    the confidence its threshold policy read; a rule finding carries none.
+    `answerable_in` marks an absence finding (see the field)."""
 
     check: Check
     unit: Unit
@@ -59,6 +60,10 @@ class Finding:
     provenance: Provenance | None = None
     exempt: str | None = None
     confidence: float | None = None
+    # An absence the check claims of the code is marked with the layers a
+    # file it did not read could answer it from; any other finding is not.
+    # Run-time only: no part of its identity, never stored (Issue#958).
+    answerable_in: frozenset[Layer] = field(default=frozenset(), compare=False)
 
     def unquoted(self) -> Finding:
         """The finding as the ledger keeps it: its location and identity,

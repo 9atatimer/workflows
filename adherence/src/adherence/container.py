@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from adherence.adapters.decide import DecideDecision
 from adherence.adapters.file_store import FileReportStore, default_store_dir
+from adherence.adapters.gdscript_reader import GDScriptCodeModel
 from adherence.adapters.git import HOOK_BASE, GitRepository
 from adherence.adapters.github_reviews import API, GitHubReviews
 from adherence.adapters.jscpd import JscpdDuplication
@@ -793,6 +794,7 @@ def build(
             CodeLanguage.TYPESCRIPT: typescript,
             CodeLanguage.JAVASCRIPT: typescript,
             CodeLanguage.SHELL: ShellCodeModel(bound=analyzer_bound),
+            CodeLanguage.GDSCRIPT: GDScriptCodeModel(),
         }
     bound: RepositoryPort
     staged_base = HOOK_BASE

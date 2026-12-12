@@ -141,10 +141,22 @@ class VocabularyExtension:
 
 @dataclass(frozen=True, slots=True)
 class RecordPaths:
-    """The [records] table: where the design and the architecture record are."""
+    """The [records] table: where the design and the architecture records
+    are, one path or a list of each, read as their union."""
 
-    design: str
-    architecture: str
+    designs: tuple[str, ...]
+    architectures: tuple[str, ...]
+
+    @property
+    def design(self) -> str:
+        """The design records as named: the one path, or the list's paths
+        joined by a comma."""
+        return ", ".join(self.designs)
+
+    @property
+    def architecture(self) -> str:
+        """The architecture records as named, as `design` shows them."""
+        return ", ".join(self.architectures)
 
 
 @dataclass(frozen=True, slots=True)
@@ -591,9 +603,23 @@ def with_overrides(parameters: Parameters, declaration: Declaration) -> Paramete
     )
 
 
+def _record_list(value: object) -> tuple[str, ...] | None:
+    """One [records] key's paths: one path, or a non-empty list of paths."""
+    if isinstance(value, str):
+        return (value,) if value else None
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(p, str) and p for p in value)
+    ):
+        return tuple(dict.fromkeys(value))
+    return None
+
+
 def _records(value: object, name: str) -> RecordPaths | DeclarationUnreadable:
-    """The [records] table, or why it cannot be read: it names both records,
-    each by a path, and nothing else."""
+    """The [records] table, or why it cannot be read: it names the design
+    and the architecture records, each by a path or a list of paths, and
+    nothing else."""
     if not isinstance(value, dict):
         return DeclarationUnreadable(f"{name}: records is a table")
     unknown = sorted(set(value) - set(RECORD_KEYS))
@@ -601,12 +627,14 @@ def _records(value: object, name: str) -> RecordPaths | DeclarationUnreadable:
         return DeclarationUnreadable(
             f"{name}: records has unknown key(s): {', '.join(unknown)}"
         )
-    if not all(_text_field(value, key) for key in RECORD_KEYS):
+    designs = _record_list(value.get("design"))
+    architectures = _record_list(value.get("architecture"))
+    if designs is None or architectures is None:
         return DeclarationUnreadable(
             f"{name}: records names the design and the architecture "
-            "record, each by a path"
+            "record, each by a path or a list of paths"
         )
-    return RecordPaths(design=value["design"], architecture=value["architecture"])
+    return RecordPaths(designs=designs, architectures=architectures)
 
 
 def _radar(value: object, name: str) -> str | DeclarationUnreadable:
@@ -814,7 +842,7 @@ def _named_paths(declaration: Declaration) -> tuple[str, ...]:
         *layers.marker_files,
         *(p for r in declaration.runtimes for p in r.patterns),
         *(e.unit for e in exemptions if e.unit is not None),
-        *((records.design, records.architecture) if records else ()),
+        *((*records.designs, *records.architectures) if records else ()),
         *((declaration.radar,) if declaration.radar else ()),
     )
 
@@ -831,7 +859,8 @@ def _moved_records(records: RecordPaths | None, directory: str) -> RecordPaths |
     if records is None:
         return None
     return RecordPaths(
-        _under(directory, records.design), _under(directory, records.architecture)
+        tuple(_under(directory, p) for p in records.designs),
+        tuple(_under(directory, p) for p in records.architectures),
     )
 
 

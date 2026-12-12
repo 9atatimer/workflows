@@ -10,7 +10,7 @@ asserted, which puts the then_asserted question to the judge.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from adherence.domain.checks.outcome import CheckOutcome, undeclared
 from adherence.domain.coverage import Coverage
@@ -29,7 +29,13 @@ from adherence.domain.model import (
 from adherence.domain.parameters import Parameters, Vocabulary
 from adherence.domain.qualities import catalog_check
 from adherence.domain.questions import THEN_ASSERTED, Ask, definition_text
-from adherence.domain.records import Behavior, DesignRecords, RecordsUnavailable
+from adherence.domain.records import (
+    Behavior,
+    DesignRecords,
+    RecordsUnavailable,
+    owned,
+    owner_of,
+)
 
 # --- Constants ---------------------------------------------------------------
 
@@ -205,7 +211,14 @@ def _reaches_helper(
         found is not None
         and found.unit.kind is UnitKind.FUNCTION
         and found.unit.layer is Layer.APPLICATION
-        and target.symbol not in use_cases
+        and not _keeps_any(use_cases, target.path, target.symbol)
+    )
+
+
+def _keeps_any(use_cases: frozenset[str], path: str, symbol: str) -> bool:
+    """Whether the function is one of the use cases, by name or by owner."""
+    return symbol in use_cases or any(
+        owned(u, path, symbol) for u in use_cases if owner_of(u)[0]
     )
 
 
@@ -321,6 +334,29 @@ def _kept_name(
     return target.symbol
 
 
+def _kept_at(
+    call: Call,
+    definitions: Mapping[tuple[str, str], Definition],
+    unambiguous: frozenset[str],
+) -> tuple[str, str] | None:
+    """The file and the function a call keeps, as `_kept_name` reads it; an
+    unresolved bare call has no file."""
+    name = _kept_name(call, definitions, unambiguous)
+    if name is None:
+        return None
+    target = call.target
+    return (target.path or "" if target is not None else ""), name
+
+
+def _keeps(use_case: str, kept: Collection[tuple[str, str]]) -> bool:
+    """Whether the functions reached keep the use case: by its name, or, for
+    one the surface names by its owner, by a function of that owner's type
+    or file (Issue#960)."""
+    if not owner_of(use_case)[0]:
+        return use_case in {name for _, name in kept}
+    return any(owned(use_case, path, name) for path, name in kept)
+
+
 def _behavior_finding(behavior: Behavior, function: str) -> Finding:
     unit = Unit(
         behavior.path,
@@ -336,6 +372,7 @@ def _behavior_finding(behavior: Behavior, function: str) -> Finding:
         None,
         f"{behavior.name}: no test calls {function}",
         Evidence(behavior.path, behavior.line, behavior.name),
+        answerable_in=frozenset({Layer.APPLICATION}),
     )
 
 
@@ -359,20 +396,21 @@ def kept_test(
     definitions = _definitions(model)
     unambiguous = _unambiguous(model)
     kept = {
-        name
+        at
         for case, _unit in _tests(model, declaration)
         for call in _reached(case, calls, definitions)
-        if (name := _kept_name(call, definitions, unambiguous)) is not None
+        if (at := _kept_at(call, definitions, unambiguous)) is not None
     }
     functions = {
-        row.behavior: row.use_case
+        (row.record, row.behavior): row.use_case
         for row in records.surface
         if row.use_case is not None
     }
     findings = [
-        _behavior_finding(behavior, functions[behavior.name])
+        _behavior_finding(behavior, functions[key])
         for behavior in records.behaviors
-        if behavior.name in functions and functions[behavior.name] not in kept
+        if (key := (behavior.record, behavior.name)) in functions
+        and not _keeps(functions[key], kept)
     ]
     return CheckOutcome(tuple(findings))
 
@@ -422,7 +460,7 @@ def then_asserted(
     definitions = _definitions(model)
     unambiguous = _unambiguous(model)
     functions = {
-        row.behavior: row.use_case
+        (row.record, row.behavior): row.use_case
         for row in records.surface
         if row.use_case is not None
     }
@@ -431,9 +469,9 @@ def then_asserted(
             case,
             unit,
             {
-                name
+                at
                 for call in _reached(case, calls, definitions)
-                if (name := _kept_name(call, definitions, unambiguous)) is not None
+                if (at := _kept_at(call, definitions, unambiguous)) is not None
             },
         )
         for case, unit in _tests(model, declaration)
@@ -442,8 +480,8 @@ def then_asserted(
         questions=tuple(
             _then_asserted_ask(behavior, case, unit, definitions)
             for behavior in records.behaviors
-            if behavior.name in functions
+            if (key := (behavior.record, behavior.name)) in functions
             for case, unit, names in reaches
-            if functions[behavior.name] in names
+            if _keeps(functions[key], names)
         )
     )

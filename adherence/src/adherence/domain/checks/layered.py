@@ -371,6 +371,7 @@ def _no_root(runtime: Runtime) -> Finding:
         f"runtime {runtime.name}: the declaration and the code disagree: no unit "
         "constructs a concrete adapter for it",
         Evidence(runtime.source, 0, f"runtime {runtime.name}"),
+        answerable_in=frozenset({Layer.COMPOSITION_ROOT}),
     )
 
 

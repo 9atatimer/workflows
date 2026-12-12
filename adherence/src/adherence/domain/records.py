@@ -10,6 +10,7 @@ seams; Language reads the Domain Language.
 from __future__ import annotations
 
 import enum
+import posixpath
 from dataclasses import dataclass
 
 from adherence.domain.model import Signature
@@ -38,22 +39,28 @@ class Seam:
 @dataclass(frozen=True, slots=True)
 class Behavior:
     """One row of the design's Behaviors table: its name, its Given / When /
-    Then as written, and where the record states it."""
+    Then as written, and where the record states it. `record` qualifies its
+    name when the declaration names more than one design record (two may
+    share an id): a behavior is known by (record, name), and the one-record
+    form leaves it empty so the findings keep the identities they had."""
 
     name: str
     scenario: str
     path: str
     line: int
+    record: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class Term:
     """One term the design's Domain Language defines, under its spelling,
-    and where the record defines it."""
+    and where the record defines it; `record` qualifies it as a Behavior's
+    does."""
 
     name: str
     path: str
     line: int
+    record: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,12 +77,17 @@ class UseCase:
 @dataclass(frozen=True, slots=True)
 class SurfaceRow:
     """One row of the use-case surface: the design behavior it carries and
-    the use case it names, None when it names none."""
+    the use case it names, None when it names none. `record` is the design
+    record its behavior is in, qualified as the Behavior's is. `ids` are
+    the behavior ids the cell names (a leading "MD1", a trailing "(B3)"),
+    keys the row may pair by when no behavior has its exact name."""
 
     behavior: str
     use_case: str | None
     path: str
     line: int
+    record: str = ""
+    ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,3 +145,32 @@ class Radar:
     """The tech radar the declaration names, read for its rings."""
 
     entries: tuple[RadarEntry, ...] = ()
+
+
+# --- Pure helpers ------------------------------------------------------------
+
+
+def _folded(name: str) -> str:
+    return name.replace("_", "").casefold()
+
+
+def owner_of(use_case: str) -> tuple[str, str]:
+    """A use case's owner and name: `Logistics.act` is act of Logistics; a
+    bare name has no owner."""
+    owner, _, name = use_case.rpartition(".")
+    return owner.rpartition(".")[2], name
+
+
+def owned(use_case: str, path: str, symbol: str) -> bool:
+    """Whether the unit at path named symbol is the use case's, by name and,
+    when the use case names an owner, by the owner: the type it is a member
+    of, or its file (`ExecuteTrip` is execute_trip.gd), case and
+    underscores aside (Issue#960)."""
+    owner, name = owner_of(use_case)
+    holder, _, last = symbol.rpartition(".")
+    if last != name:
+        return False
+    if not owner:
+        return True
+    stem = posixpath.basename(path).partition(".")[0]
+    return _folded(owner) in {_folded(holder.rpartition(".")[2]), _folded(stem)}

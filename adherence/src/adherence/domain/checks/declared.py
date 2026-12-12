@@ -136,12 +136,12 @@ def record_kept(
     behaviors = (
         set()
         if isinstance(head, RecordsUnavailable)
-        else {b.name for b in head.behaviors}
+        else {(b.record, b.name) for b in head.behaviors}
     )
     terms = (
         set()
         if isinstance(head, RecordsUnavailable)
-        else {t.name for t in head.domain_language}
+        else {(t.record, t.name) for t in head.domain_language}
     )
     return CheckOutcome(
         (
@@ -155,7 +155,7 @@ def record_kept(
                     bound=bound,
                 )
                 for b in base.behaviors
-                if b.name not in behaviors
+                if (b.record, b.name) not in behaviors
             ),
             *(
                 _removed(
@@ -167,7 +167,7 @@ def record_kept(
                     bound=bound,
                 )
                 for t in base.domain_language
-                if t.name not in terms
+                if (t.record, t.name) not in terms
             ),
         )
     )

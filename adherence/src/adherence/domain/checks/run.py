@@ -31,6 +31,7 @@ from adherence.domain.finding import Finding
 from adherence.domain.model import (
     CodeLanguage,
     CodeModel,
+    Layer,
     UnitKind,
     language_of,
     within,
@@ -87,6 +88,15 @@ NOT_IN_SUITE = "not implemented in this suite version"
 # files and reports each file it skipped (DESIGN.ARCH-ADHERENCE.md, G11).
 # Complexity is absent for shell until a complexity adapter shows it
 # covers shell (task-070: "only where lizard covers the language").
+# GDScript's model holds imports, regions, bodies, types and signatures,
+# calls and what they resolve to, and GUT's tests and assertions, and
+# lizard and jscpd both read it. It is read by no check that needs a port
+# told by its interface (GDScript has none: a port is a base class with
+# default bodies, so Swap, Wiring, Purity, Ports as keywords, No
+# self-wiring, Helpers take values and Values in and out cannot tell one),
+# the vocabulary's names for its own types, environment, globals or
+# mechanisms (Language, Grep, No reach), a nested func (No nesting), a
+# write (Boundary), or a package's name (a GDScript import names a script).
 # The checks that read the design records or the radar: under nested
 # declarations each runs once per records scope, over that scope's units
 # against that scope's records and radar.
@@ -103,6 +113,21 @@ RECORD_READING = frozenset(
 )
 READ_BY: Mapping[str, frozenset[str]] = {
     CodeLanguage.SHELL.value: frozenset({"Anatomy", "Stub", "Dependency"}),
+    CodeLanguage.GDSCRIPT.value: frozenset(
+        {
+            "Arrow",
+            "Anatomy",
+            "Stub",
+            "Complexity",
+            "Duplication",
+            "Trace",
+            "Change",
+            "Kept test",
+            "Public surface",
+            "Then asserted",
+            "Real assertion",
+        }
+    ),
 }
 
 # --- Values ------------------------------------------------------------------
@@ -162,6 +187,25 @@ def unread_by(check: Check, model: CodeModel) -> tuple[str, ...]:
         for u in model.units
         if u.kind is UnitKind.FILE
         and not reads_language(check, u.language or language_of(u.path))
+    )
+
+
+def judged_without(
+    findings: Sequence[Finding], skipped: frozenset[Layer], unread: Sequence[str]
+) -> tuple[tuple[Finding, ...], tuple[Coverage, ...]]:
+    """A check's findings when it skipped files of the `unread` languages
+    lying in the `skipped` layers: an absence it claims of the code, marked
+    with the layers that could answer it, is coverage when a skipped file
+    lies in one of them, since that file may hold what it found missing
+    (DESIGN.ARCH-ADHERENCE.md, G11: what is not measured is reported as
+    uncovered); every other finding stands (Issue#958)."""
+    demoted = [f for f in findings if f.answerable_in & skipped]
+    if not demoted:
+        return tuple(findings), ()
+    why = f"not judged: the check does not read {', '.join(unread)}"
+    return (
+        tuple(f for f in findings if not f.answerable_in & skipped),
+        tuple(Coverage(f"{f.subject}: {why}", check=f.check.name) for f in demoted),
     )
 
 
@@ -261,8 +305,7 @@ def each_check(
     that reads the records or the radar runs once per scope. A check that
     raises is caught here, once, and is coverage naming the error."""
     given = _Inputs(model, declaration, records, parameters, radar, checks)
-    # A file in no layer is already coverage (domain/coverage, UNASSIGNED).
-    layered = {u.path for u in model.units if u.layer is not None}
+    layered = _layers_by_path(model)
     languages = {
         u.path: u.language or language_of(u.path)
         for u in model.units
@@ -271,29 +314,64 @@ def each_check(
     for check in CATALOG:
         unread = unread_by(check, model)
         scoped = given.over(without(model, unread))
-        try:
-            outcome = (
-                _scoped_outcome(check, scoped, scopes)
-                if len(scopes) > 1 and check.name in RECORD_READING
-                else _outcome(check, scoped)
-            )
-        except Exception as error:  # the check boundary (Use-case surface)
-            outcome = _errored(check, error, scoped)
+        outcome = _caught_outcome(check, scoped, scopes)
         if outcome is None:
             yield FinishedCheck(check, coverage=(_not_run(check),), ran=False)
             continue
-        skipped = tuple(
-            Coverage(f"does not read {languages[path]}", check=check.name, path=path)
-            for path in unread
-            if path in layered and outcome.ran
-        )
-        yield FinishedCheck(
-            check,
-            outcome.findings,
-            (*skipped, *outcome.coverage),
-            ran=outcome.ran,
-            questions=outcome.questions,
-        )
+        yield _finished(check, outcome, unread, layered, languages)
+
+
+def _layers_by_path(model: CodeModel) -> dict[str, set[Layer]]:
+    """The layers each file's units are in; a file in no layer is absent,
+    since it is already coverage (domain/coverage, UNASSIGNED)."""
+    layered: dict[str, set[Layer]] = {}
+    for u in model.units:
+        if u.layer is not None:
+            layered.setdefault(u.path, set()).add(u.layer)
+    return layered
+
+
+def _caught_outcome(
+    check: Check, scoped: _Inputs, scopes: Sequence[RecordScope]
+) -> CheckOutcome | None:
+    """The check's outcome, once per records scope when there are two or
+    more and it reads the records; a check that raises is coverage naming
+    the error."""
+    try:
+        if len(scopes) > 1 and check.name in RECORD_READING:
+            return _scoped_outcome(check, scoped, scopes)
+        return _outcome(check, scoped)
+    except Exception as error:  # the check boundary (Use-case surface)
+        return _errored(check, error, scoped)
+
+
+def _finished(
+    check: Check,
+    outcome: CheckOutcome,
+    unread: Sequence[str],
+    layered: Mapping[str, set[Layer]],
+    languages: Mapping[str, str | None],
+) -> FinishedCheck:
+    """The check finished: each layered file it skipped as coverage, and
+    the absences such a file could answer demoted to coverage too
+    (judged_without)."""
+    skipped = tuple(
+        Coverage(f"does not read {languages[path]}", check=check.name, path=path)
+        for path in unread
+        if path in layered and outcome.ran
+    )
+    findings, unjudged = judged_without(
+        outcome.findings,
+        frozenset(layer for c in skipped if c.path for layer in layered[c.path]),
+        sorted({str(languages[c.path]) for c in skipped if c.path}),
+    )
+    return FinishedCheck(
+        check,
+        findings,
+        (*skipped, *unjudged, *outcome.coverage),
+        ran=outcome.ran,
+        questions=outcome.questions,
+    )
 
 
 def gathered(finished: Iterator[FinishedCheck] | tuple[FinishedCheck, ...]) -> Checked:

@@ -6,7 +6,7 @@ table: Hexagonal), each a pure function over the CodeModel.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from adherence.domain.checks.outcome import CheckOutcome, undeclared
@@ -32,6 +32,8 @@ from adherence.domain.source import source_lines
 GREP = catalog_check("Grep")
 SWAP = catalog_check("Swap")
 CHANGE = catalog_check("Change")
+# The layers a seam the architecture names may be declared in.
+SEAM_LAYERS = frozenset({Layer.PORTS, Layer.DOMAIN, Layer.APPLICATION})
 # Where a seam's port, policy or parameter may live: anywhere but an
 # adapter or a test.
 SEAM_LAYERS = frozenset(
@@ -277,11 +279,53 @@ def swap(
     return CheckOutcome(tuple(findings))
 
 
-def _seam_finding(seam: Seam, subject: str) -> Finding:
+def _seam_finding(
+    seam: Seam, subject: str, answerable_in: frozenset[Layer] = frozenset()
+) -> Finding:
+    """A Change finding on the seam; a missing one is marked as an absence
+    the ports, the domain and the application could answer."""
     unit = Unit(seam.path, UnitKind.SEAM, seam.name, seam.line, seam.line, None)
     return Finding(
-        CHANGE, unit, None, subject, Evidence(seam.path, seam.line, seam.name)
+        CHANGE,
+        unit,
+        None,
+        subject,
+        Evidence(seam.path, seam.line, seam.name),
+        answerable_in=answerable_in,
     )
+
+
+def _seam_members(model: CodeModel) -> dict[str, dict[str, set[str]]]:
+    """Each member name of a type in a seam layer: the types declaring it,
+    by their name, and the paths they are in."""
+    seam_types = {
+        (t.unit.path, _name(t)) for t in _types(model) if t.unit.layer in SEAM_LAYERS
+    }
+    members: dict[str, dict[str, set[str]]] = {}
+    for m in model.members:
+        owner = m.owner.rpartition(".")[2]
+        if (m.path, owner) in seam_types:
+            members.setdefault(m.name, {}).setdefault(owner, set()).add(m.path)
+    return members
+
+
+def _seam_homes(
+    name: str,
+    homes: Mapping[str, Sequence[str]],
+    members: Mapping[str, Mapping[str, set[str]]],
+) -> list[str]:
+    """Where the code defines a seam the record names: a type of its name;
+    a member written `Owner.member`, its argument list and return
+    annotation dropped (`Owner.member(a) -> T`), on a type of that name;
+    or a bare member name one type alone declares (Issue#960)."""
+    written = name.partition("(")[0].partition("->")[0].strip()
+    if written in homes:
+        return list(homes[written])
+    owner, dot, member = written.rpartition(".")
+    if dot:
+        return sorted(members.get(member, {}).get(owner.rpartition(".")[2], set()))
+    owners = members.get(written, {})
+    return sorted(next(iter(owners.values()))) if len(owners) == 1 else []
 
 
 def change(
@@ -303,11 +347,14 @@ def change(
     for t in _types(model):
         if t.unit.layer in SEAM_LAYERS:
             homes.setdefault(_name(t), []).append(t.unit.path)
+    members = _seam_members(model)
     findings: list[Finding] = []
     for seam in records.seams:
-        found = homes.get(seam.name, [])
+        found = _seam_homes(seam.name, homes, members)
         if not found:
-            findings.append(_seam_finding(seam, f"{seam.name}: no {seam.kind.value}"))
+            findings.append(
+                _seam_finding(seam, f"{seam.name}: no {seam.kind.value}", SEAM_LAYERS)
+            )
         elif len(found) > 1:
             where = ", ".join(sorted(found))
             findings.append(_seam_finding(seam, f"{seam.name}: defined in {where}"))

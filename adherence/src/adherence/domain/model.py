@@ -22,6 +22,7 @@ class CodeLanguage(enum.Enum):
     TYPESCRIPT = "typescript"
     JAVASCRIPT = "javascript"
     SHELL = "shell"
+    GDSCRIPT = "gdscript"
 
 
 # A source's language by its file extension: the languages the suite
@@ -41,7 +42,7 @@ LANGUAGE_EXTENSIONS: dict[str, str] = {
     ".bash": CodeLanguage.SHELL.value,
     ".zsh": CodeLanguage.SHELL.value,
     ".go": "go",
-    ".gd": "gdscript",
+    ".gd": CodeLanguage.GDSCRIPT.value,
     ".rb": "ruby",
     ".rs": "rust",
     ".java": "java",

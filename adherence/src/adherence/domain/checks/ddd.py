@@ -55,6 +55,8 @@ from adherence.domain.records import (
     SurfaceRow,
     Term,
     UseCase,
+    owned,
+    owner_of,
 )
 
 # --- Constants ---------------------------------------------------------------
@@ -98,6 +100,9 @@ PORT_SUFFIX = "port"
 # adapter or the composition root's wiring is no noun of the domain.
 MECHANISM_LAYERS = frozenset({Layer.PORTS, Layer.ADAPTERS, Layer.COMPOSITION_ROOT})
 NO_TYPE = "no type of that name is defined in the code"
+# Trace's one absence of the code; its other reasons are the record's own.
+NO_APPLICATION_UNIT = "no application unit is"
+APPLICATION_ANSWERS = frozenset({Layer.APPLICATION})
 
 
 # --- Predicates --------------------------------------------------------------
@@ -663,6 +668,17 @@ def parameter_names(signature: Signature) -> tuple[str, ...]:
     return tuple(p.name for p in signature.parameters)
 
 
+def _carries_use_case(definition: Definition) -> bool:
+    """A module-level application function, or an application method a
+    use case the surface names by its owner can be (Issue#960)."""
+    return is_use_case_function(definition) or (
+        definition.unit.kind is UnitKind.FUNCTION
+        and definition.unit.layer is Layer.APPLICATION
+        and definition.parent is not None
+        and not definition.nested
+    )
+
+
 def _home_of(name: str, signature: Signature) -> Home:
     return name, parameter_names(signature)
 
@@ -676,7 +692,7 @@ def _homes(model: CodeModel) -> dict[Home, list[Definition]]:
     """Every application function that can carry a use case, by its home."""
     homes: dict[Home, list[Definition]] = {}
     for d in model.definitions:
-        if is_use_case_function(d) and d.signature is not None:
+        if _carries_use_case(d) and d.signature is not None:
             name = (d.unit.symbol or "").rpartition(".")[2]
             homes.setdefault(_home_of(name, d.signature), []).append(d)
     return homes
@@ -684,7 +700,7 @@ def _homes(model: CodeModel) -> dict[Home, list[Definition]]:
 
 def _homeless(
     behavior: Behavior,
-    rows: Mapping[str, SurfaceRow],
+    rows: Mapping[tuple[str, str], SurfaceRow],
     use_cases: Mapping[str, UseCase],
     homes: Mapping[Home, Sequence[Definition]],
 ) -> str | None:
@@ -693,7 +709,7 @@ def _homeless(
     finding against the record."""
     if not is_traceable(behavior.scenario):
         return UNTRACEABLE
-    row = rows.get(normalised(behavior.name))
+    row = rows.get((behavior.record, normalised(behavior.name)))
     if row is None:
         return "the use-case surface has no row for it"
     if row.use_case is None:
@@ -701,18 +717,31 @@ def _homeless(
     use_case = use_cases.get(row.use_case)
     if use_case is None:
         return f"the use-case surface gives {row.use_case} no signature"
-    home = _home_of(use_case.name, use_case.signature)
-    found = homes.get(home, ())
+    owner, name = owner_of(use_case.name)
+    home = _home_of(name, use_case.signature)
+    found = [
+        d
+        for d in homes.get(home, ())
+        if (
+            owned(use_case.name, d.unit.path, d.unit.symbol or "")
+            if owner
+            else is_use_case_function(d)
+        )
+    ]
     if not found:
-        return f"no application unit is {_shown(home)}"
+        return f"{NO_APPLICATION_UNIT} {_shown(home)}"
     if len(found) > 1:
         where = ", ".join(sorted(d.unit.path for d in found))
         return f"{len(found)} application units are {_shown(home)}: {where}"
     return None
 
 
-def _against(behavior: Behavior, why: str) -> Finding:
-    """A Trace finding naming the behavior and the record it came from."""
+def _against(
+    behavior: Behavior, why: str, answerable_in: frozenset[Layer] = frozenset()
+) -> Finding:
+    """A Trace finding naming the behavior and the record it came from;
+    one claiming no application unit carries it is marked as an absence the
+    application layer answers."""
     unit = Unit(
         behavior.path,
         UnitKind.BEHAVIOR,
@@ -727,6 +756,7 @@ def _against(behavior: Behavior, why: str) -> Finding:
         None,
         f"{behavior.name}: {why}",
         Evidence(behavior.path, behavior.line, behavior.name),
+        answerable_in=answerable_in,
     )
 
 
@@ -748,11 +778,15 @@ def trace(
         named = declaration.records.design if declaration.records else None
         reason = f"{named}: {NO_BEHAVIORS}" if named else NO_BEHAVIORS
         return CheckOutcome(coverage=(Coverage(reason, check=TRACE.name),), ran=False)
-    rows = {normalised(r.behavior): r for r in records.surface}
+    rows = {(r.record, normalised(r.behavior)): r for r in records.surface}
     use_cases = {u.name: u for u in records.use_cases}
     homes = _homes(model)
     findings = [
-        _against(behavior, why)
+        _against(
+            behavior,
+            why,
+            APPLICATION_ANSWERS if why.startswith(NO_APPLICATION_UNIT) else frozenset(),
+        )
         for behavior in records.behaviors
         if (why := _homeless(behavior, rows, use_cases, homes)) is not None
     ]
